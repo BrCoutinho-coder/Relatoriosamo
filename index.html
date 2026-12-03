@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CoutExtract | Extrator de Totais de Faturamento</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <style>
+        :root { --bg: #f1f5f9; --text: #1e293b; --primary: #0f172a; --accent: #2563eb; --border: #cbd5e1; --success: #10b981; --danger: #ef4444; }
+        body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); padding: 30px 20px; margin: 0; display: flex; justify-content: center; }
+        .app { width: 100%; max-width: 1000px; }
+        h1 { text-align: center; color: var(--primary); margin-bottom: 20px; }
+        .panel { background: #fff; padding: 25px; border-radius: 12px; border: 1px solid var(--border); box-shadow: 0 4px 10px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        .drop-zone { border: 2px dashed #7dd3fc; background: #e0f2fe; padding: 25px; border-radius: 8px; text-align: center; position: relative; cursor: pointer; font-weight: 600; }
+        .drop-zone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+        .btn { border: none; padding: 14px; border-radius: 8px; font-weight: 700; cursor: pointer; font-size: 1rem; width: 100%; margin-top: 12px; color: #fff; }
+        .btn-start { background: var(--accent); }
+        .btn-export { background: var(--success); display: none; }
+        .btn-stop { background: var(--danger); display: none; }
+        .btn-copy { background: var(--danger); padding: 8px 14px; font-size: 0.85rem; width: auto; margin-top: 0; }
+        .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; margin: 15px 0; }
+        @media (max-width: 768px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+        .card { background: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid var(--border); text-align: center; }
+        .card span { display: block; font-size: 0.72rem; color: #64748b; font-weight: 700; text-transform: uppercase; }
+        .card strong { font-size: 1.25rem; color: var(--primary); }
+        progress { width: 100%; height: 12px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 0.85rem; }
+        th, td { border: 1px solid var(--border); padding: 8px; text-align: left; }
+        th { background: #f8fafc; position: sticky; top: 0; }
+        .table-wrap { max-height: 350px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; margin-top: 15px; }
+        .error-box { display: none; background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 15px; margin-top: 15px; }
+        .error-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; color: var(--danger); font-weight: 700; }
+        .error-list { max-height: 180px; overflow-y: auto; margin: 0; padding-left: 20px; font-size: 0.85rem; color: #991b1b; }
+        .error-list li { margin-bottom: 4px; }
+    </style>
+</head>
+<body>
+<div class="app">
+    <h1>CoutExtract — Totais de Faturamento</h1>
+
+    <div class="panel">
+        <div class="drop-zone">
+            <span id="fileLabel">📁 Selecionar PDF Único ou Vários PDFs (.pdf / .crdownload)</span>
+            <input type="file" id="pdfInput" accept=".pdf,.crdownload" multiple>
+        </div>
+        <button class="btn btn-start" id="btnStart">▶️ Iniciar Extração</button>
+        <button class="btn btn-stop" id="btnStop">⏹️ Parar</button>
+        <button class="btn btn-export" id="btnExport">📥 Baixar Planilha CSV (Excel)</button>
+    </div>
+
+    <div class="panel" id="dash" style="display:none;">
+        <div id="status" style="text-align:center; font-weight:700; color:var(--accent);">Preparando...</div>
+        <div class="stats">
+            <div class="card"><span>Lidos</span><strong id="stPages">0/0</strong></div>
+            <div class="card"><span>Fechamentos</span><strong id="stFound" style="color:var(--success)">0</strong></div>
+            <div class="card"><span>Erros</span><strong id="stErrors" style="color:var(--danger)">0</strong></div>
+            <div class="card"><span>Soma Total (R$)</span><strong id="stSum">0,00</strong></div>
+            <div class="card"><span>Tempo Restante</span><strong id="stEta">--</strong></div>
+        </div>
+        <progress id="prog" value="0" max="100"></progress>
+
+        <div class="error-box" id="errorBox">
+            <div class="error-header">
+                <span>⚠️ Arquivos com Erro / Sem Fechamento</span>
+                <button class="btn btn-copy" id="btnCopyErrors">📋 Copiar Lista</button>
+            </div>
+            <ul class="error-list" id="errorList"></ul>
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Pág/Arq</th>
+                        <th>Convênio</th>
+                        <th>Lote</th>
+                        <th>Vlr Procedimentos</th>
+                        <th>Vlr Mat./Med.</th>
+                        <th>Total Convênio</th>
+                        <th>Atend.</th>
+                        <th>Proc.</th>
+                    </tr>
+                </thead>
+                <tbody id="tbody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    const yieldUI = () => new Promise(r => setTimeout(r, 0));
+    let files = [], results = [], errors = [], stopFlag = false;
+
+    const parseMoney = (str) => {
+        if (!str) return 0;
+        const clean = str.trim();
+        if (clean.includes(',')) return parseFloat(clean.replace(/\./g, '').replace(',', '.')) || 0;
+        return parseFloat(clean) || 0;
+    };
+    const fmtMoney = (n) => n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    function addError(fileName, reason) {
+        errors.push({ fileName, reason });
+        document.getElementById('errorBox').style.display = 'block';
+        document.getElementById('stErrors').innerText = errors.length;
+        const li = document.createElement('li');
+        li.innerHTML = `<strong>${fileName}</strong> — ${reason}`;
+        document.getElementById('errorList').appendChild(li);
+    }
+
+    document.getElementById('pdfInput').addEventListener('change', (e) => {
+        files = Array.from(e.target.files);
+        document.getElementById('fileLabel').innerText = `✅ ${files.length} arquivo(s) selecionado(s)`;
+    });
+
+    document.getElementById('btnStop').addEventListener('click', () => { stopFlag = true; });
+
+    document.getElementById('btnCopyErrors').addEventListener('click', () => {
+        const text = errors.map(e => `${e.fileName}\t${e.reason}`).join('\n');
+        navigator.clipboard.writeText(text).then(() => {
+            const btn = document.getElementById('btnCopyErrors');
+            btn.innerText = '✅ Copiado!';
+            setTimeout(() => btn.innerText = '📋 Copiar Lista', 1500);
+        });
+    });
+
+    async function getPageText(pdf, pageNum) {
+        const page = await pdf.getPage(pageNum);
+        const content = await page.getTextContent();
+        const items = content.items
+            .filter(i => i.str && i.str.trim() !== '')
+            .sort((a, b) => {
+                const yDiff = b.transform[5] - a.transform[5];
+                if (Math.abs(yDiff) > 4) return yDiff;
+                return a.transform[4] - b.transform[4];
+            });
+        const text = items.map(i => i.str).join(' ');
+        page.cleanup();
+        return text;
+    }
+
+    function extractTotals(text, ref, convenio, lote) {
+        let valores = [...text.matchAll(/Conv[êe]nio:\s*R\$\s*([\d.,]+)/gi)].map(m => parseMoney(m[1]));
+        if (valores.length < 3) {
+            valores = [...text.matchAll(/R\$\s*([\d.,]+)/gi)].map(m => parseMoney(m[1]));
+        }
+
+        const atend = text.match(/Total\s+Atendimentos:\s*(\d+)/i)?.[1] || "0";
+        const proc = text.match(/Total\s+Procedimentos:\s*(\d+)/i)?.[1] || "0";
+
+        if (valores.length >= 3) {
+            return {
+                ref,
+                convenio: convenio || "Não identificado",
+                lote: lote || "-",
+                vlrProc: valores[0],
+                vlrMat: valores[1],
+                vlrTotal: valores[2],
+                atend,
+                proc
+            };
+        }
+        return null;
+    }
+
+    document.getElementById('btnStart').addEventListener('click', async () => {
+        if (!files.length) return alert("Selecione pelo menos um arquivo.");
+
+        results = []; errors = []; stopFlag = false;
+        document.getElementById('tbody').innerHTML = '';
+        document.getElementById('errorList').innerHTML = '';
+        document.getElementById('errorBox').style.display = 'none';
+        document.getElementById('stErrors').innerText = '0';
+        document.getElementById('dash').style.display = 'block';
+        document.getElementById('btnStart').style.display = 'none';
+        document.getElementById('btnStop').style.display = 'block';
+        document.getElementById('btnExport').style.display = 'none';
+
+        let somaGeral = 0;
+        const start = Date.now();
+        const isMultiFile = files.length > 1;
+
+        for (let fIdx = 0; fIdx < files.length; fIdx++) {
+            if (stopFlag) break;
+            const file = files[fIdx];
+
+            try {
+                const buf = await file.arrayBuffer();
+                const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+                const totalPages = pdf.numPages;
+
+                let curConvenio = "", curLote = "", foundInFile = false;
+
+                const pagesToRead = isMultiFile
+                    ? (totalPages === 1 ? [1] : [1, totalPages])
+                    : Array.from({ length: totalPages }, (_, i) => i + 1);
+
+                for (let i = 0; i < pagesToRead.length; i++) {
+                    if (stopFlag) break;
+                    const pNum = pagesToRead[i];
+                    const text = await getPageText(pdf, pNum);
+
+                    const mConv = text.match(/Conv[êe]nio:\s*([A-Z0-9\s\-\/\.]+?)(?=\s+CGC\/CNPJ|\s+Lote|\s+00\d\-)/i);
+                    if (mConv) curConvenio = mConv[1].trim();
+                    const mLote = text.match(/Lote\s*N[º°o\.]*:\s*(\d+)/i);
+                    if (mLote) curLote = mLote[1].trim();
+
+                    if (/Total\s+em\s+reais\s+de\s+Procedimentos/i.test(text) || /Total\s+Atendimentos:/i.test(text)) {
+                        const ref = isMultiFile ? file.name : `Pág ${pNum}`;
+                        const row = extractTotals(text, ref, curConvenio, curLote);
+                        if (row) {
+                            foundInFile = true;
+                            results.push(row);
+                            somaGeral += row.vlrTotal;
+                            const tr = document.createElement('tr');
+                            tr.innerHTML = `<td>${row.ref}</td><td>${row.convenio}</td><td>${row.lote}</td>
+                                <td>R$ ${fmtMoney(row.vlrProc)}</td><td>R$ ${fmtMoney(row.vlrMat)}</td>
+                                <td><strong>R$ ${fmtMoney(row.vlrTotal)}</strong></td><td>${row.atend}</td><td>${row.proc}</td>`;
+                            document.getElementById('tbody').appendChild(tr);
+                        } else {
+                            addError(isMultiFile ? file.name : `Pág ${pNum}`, "Página de fechamento encontrada, mas valores R$ não reconhecidos");
+                        }
+                    }
+
+                    if (i % 15 === 0 || i === pagesToRead.length - 1) {
+                        const done = isMultiFile ? (fIdx + 1) : pNum;
+                        const total = isMultiFile ? files.length : totalPages;
+                        const pct = (done / total) * 100;
+                        const eta = Math.round(((Date.now() - start) / done) * (total - done) / 1000);
+
+                        document.getElementById('prog').value = pct;
+                        document.getElementById('stPages').innerText = `${done}/${total}`;
+                        document.getElementById('stFound').innerText = results.length;
+                        document.getElementById('stSum').innerText = fmtMoney(somaGeral);
+                        document.getElementById('stEta').innerText = `${eta}s`;
+                        document.getElementById('status').innerText = isMultiFile ? `Lendo: ${file.name}` : `Varrendo página ${pNum} de ${totalPages}...`;
+                        await yieldUI();
+                    }
+                }
+
+                if (isMultiFile && !foundInFile && !stopFlag) {
+                    addError(file.name, "Sem página de fechamento na última página (ou PDF é imagem)");
+                }
+                pdf.destroy();
+            } catch (err) {
+                addError(file.name, "Arquivo corrompido ou download incompleto");
+            }
+        }
+
+        document.getElementById('status').innerText = stopFlag
+            ? "Interrompido."
+            : `Concluído! ${results.length} fechamentos e ${errors.length} erro(s).`;
+        document.getElementById('btnStop').style.display = 'none';
+        document.getElementById('btnStart').style.display = 'block';
+        if (results.length > 0) document.getElementById('btnExport').style.display = 'block';
+    });
+
+    document.getElementById('btnExport').addEventListener('click', () => {
+        let csv = "REFERENCIA;CONVENIO;LOTE;VLR_PROCEDIMENTOS;VLR_MAT_MED;TOTAL_CONVENIO;TOTAL_ATENDIMENTOS;TOTAL_PROCEDIMENTOS\n";
+        results.forEach(r => {
+            csv += `${r.ref};${r.convenio};${r.lote};${fmtMoney(r.vlrProc)};${fmtMoney(r.vlrMat)};${fmtMoney(r.vlrTotal)};${r.atend};${r.proc}\n`;
+        });
+        const blob = new Blob(["\uFEFF" + csv], { type: 'text/csv;charset=utf-8;' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = "Extracao_Totais_Convenio.csv";
+        a.click();
+    });
+</script>
+</body>
+</html>
